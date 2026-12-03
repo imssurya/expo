@@ -1,6 +1,8 @@
 // Copyright 2026-present 650 Industries. All rights reserved.
 
+import Combine
 import ExpoModulesJSI
+import ExpoModulesTestCore
 import SwiftUI
 import Testing
 
@@ -75,6 +77,7 @@ private struct V2SlotParentView: View {
   }
 }
 
+@MainActor
 private final class ObservedTitleRecorder {
   var titles: [String] = []
 }
@@ -553,5 +556,610 @@ struct SwiftUINativeViewTests {
     cardView.update(decoded(updatedProps, changed: .title))
     try await render(window)
     #expect(recorder.titles.last == "Inbox (3)")
+  }
+}
+
+// MARK: - SwiftUI ViewState
+
+@MainActor
+private class BaseCardState: ViewState<SwiftUICardProps>, @unchecked Sendable {
+  @Published var isFocused = false
+  var updatedTitles: [String] = []
+  var initialFlags: [Bool] = []
+  var renderedLabels: [String] = []
+
+  override func didUpdateProps(_ diff: PropsDiff<SwiftUICardProps>) {
+    updatedTitles.append(props.title)
+    initialFlags.append(diff.isInitial)
+  }
+
+  nonisolated override class var _jsName: String {
+    return "BaseCardState"
+  }
+
+  nonisolated override class var _jsClassType: (any AnyJavaScriptClass.Type)? {
+    return BaseCardState.self
+  }
+
+  @JavaScriptActor
+  override class func _decorateClass(prototype: borrowing JavaScriptObject, in runtime: JavaScriptRuntime) throws {
+    let ping = runtime.createFunction("ping") { this, _, result, runtime in
+      _ = try SharedObject.native(from: this.asObject(in: runtime), in: runtime, as: BaseCardState.self)
+      result.emplace(string: "base", in: runtime)
+    }
+    prototype.setProperty("ping", value: ping.takeValue())
+
+    let focus = runtime.createAsyncFunction("focus") { this, _, runtime in
+      let receiver = try SharedObject.reference(from: this.asObject(in: runtime), in: runtime, as: BaseCardState.self)
+      return { _ in
+        try await receiver.call { state in
+          state.isFocused = true
+        }
+        return .undefined()
+      }
+    }
+    prototype.setProperty("focus", value: focus.takeValue())
+
+    // Non-configurable `@JS` property descriptors matching what `@SharedObject` generates.
+    let baseLabelGetter = runtime.createFunction("get label") { this, _, result, runtime in
+      _ = try SharedObject.native(from: this.asObject(in: runtime), in: runtime, as: BaseCardState.self)
+      result.emplace(string: "base-label", in: runtime)
+    }
+    let baseLabelDescriptor = runtime.createObject()
+    baseLabelDescriptor.setProperty("enumerable", value: true)
+    baseLabelDescriptor.setProperty("get", value: baseLabelGetter.takeValue())
+    prototype.defineProperty("label", descriptor: baseLabelDescriptor)
+
+    let baseShadowedGetter = runtime.createFunction("get shadowed") { this, _, result, runtime in
+      _ = try SharedObject.native(from: this.asObject(in: runtime), in: runtime, as: BaseCardState.self)
+      result.emplace(string: "base-prop", in: runtime)
+    }
+    let baseShadowedDescriptor = runtime.createObject()
+    baseShadowedDescriptor.setProperty("enumerable", value: true)
+    baseShadowedDescriptor.setProperty("get", value: baseShadowedGetter.takeValue())
+    prototype.defineProperty("shadowed", descriptor: baseShadowedDescriptor)
+
+    let baseSymbol = try JavaScriptSymbol.for(runtime, "expo.test.baseSymbol")
+    let baseSymbolGetter = runtime.createFunction("get baseSymbol") { _, _, result, runtime in
+      result.emplace(string: "base-symbol", in: runtime)
+    }
+    let baseSymbolDescriptor = runtime.createObject()
+    baseSymbolDescriptor.setProperty("enumerable", value: true)
+    baseSymbolDescriptor.setProperty("get", value: baseSymbolGetter.takeValue())
+    prototype.defineProperty(baseSymbol, descriptor: baseSymbolDescriptor)
+  }
+}
+
+@MainActor
+private final class StatefulCardState: BaseCardState, ExpoSwiftUI.FocusableView, @unchecked Sendable {
+  var resignCount = 0
+
+  func forceResignFirstResponder() {
+    resignCount += 1
+    isFocused = false
+  }
+
+  nonisolated override class var _jsName: String {
+    return "StatefulCardState"
+  }
+
+  nonisolated override class var _jsClassType: (any AnyJavaScriptClass.Type)? {
+    return StatefulCardState.self
+  }
+
+  nonisolated override class var _jsSuperclassType: (any AnyJavaScriptClass.Type)? {
+    return BaseCardState.self
+  }
+
+  @JavaScriptActor
+  override class func _decorateClass(prototype: borrowing JavaScriptObject, in runtime: JavaScriptRuntime) throws {
+    let ping = runtime.createFunction("ping") { this, _, result, runtime in
+      _ = try SharedObject.native(from: this.asObject(in: runtime), in: runtime, as: StatefulCardState.self)
+      result.emplace(string: "derived", in: runtime)
+    }
+    prototype.setProperty("ping", value: ping.takeValue())
+
+    let currentTitle = runtime.createAsyncFunction("currentTitle") { this, _, runtime in
+      let receiver = try SharedObject.reference(
+        from: this.asObject(in: runtime),
+        in: runtime,
+        as: StatefulCardState.self
+      )
+      return { runtime in
+        let title = try await receiver.call { state in
+          state.props.title
+        }
+        return try await runtime.execute {
+          return try String.encode(title, in: runtime)
+        }
+      }
+    }
+    prototype.setProperty("currentTitle", value: currentTitle.takeValue())
+
+    // Override inherited non-configurable `@JS` property `label`.
+    let derivedLabelGetter = runtime.createFunction("get label") { this, _, result, runtime in
+      _ = try SharedObject.native(from: this.asObject(in: runtime), in: runtime, as: StatefulCardState.self)
+      result.emplace(string: "derived-label", in: runtime)
+    }
+    let derivedLabelDescriptor = runtime.createObject()
+    derivedLabelDescriptor.setProperty("enumerable", value: true)
+    derivedLabelDescriptor.setProperty("get", value: derivedLabelGetter.takeValue())
+    prototype.defineProperty("label", descriptor: derivedLabelDescriptor)
+
+    // Shadow inherited non-configurable `@JS` property `shadowed` with a `@JS` method (matching `replacesInherited`).
+    prototype.defineProperty(
+      "shadowed",
+      descriptor: JavaScriptObject.PropertyDescriptor(
+        configurable: true,
+        enumerable: true,
+        writable: true,
+        value: .undefined()
+      )
+    )
+    let derivedShadowed = runtime.createFunction("shadowed") { this, _, result, runtime in
+      _ = try SharedObject.native(from: this.asObject(in: runtime), in: runtime, as: StatefulCardState.self)
+      result.emplace(string: "derived-method", in: runtime)
+    }
+    prototype.setProperty("shadowed", value: derivedShadowed.takeValue())
+  }
+}
+
+private final class NonViewSharedObject: SharedObject, @unchecked Sendable {}
+
+private struct StatefulCardView: AnyNativeSwiftUIView {
+  typealias Props = SwiftUICardProps
+  typealias StateType = StatefulCardState
+
+  @State private var localFlag = false
+
+  let props: SwiftUICardProps
+  @ObservedObject var state: StatefulCardState
+  let children: ExpoSwiftUI.Children
+  weak var appContext: AppContext?
+
+  init(props: SwiftUICardProps, state: StatefulCardState, children: ExpoSwiftUI.Children, appContext: AppContext?) {
+    self.props = props
+    self.state = state
+    self.children = children
+    self.appContext = appContext
+  }
+
+  var body: some View {
+    let label = state.isFocused ? "focused" : "blurred"
+    state.renderedLabels.append(label)
+    return VStack {
+      Text(state.isFocused ? "Focused: \(props.title)" : props.title)
+      children
+    }
+    .accessibilityHidden(localFlag)
+  }
+}
+
+@MainActor
+private final class OtherSwiftUIState: ViewState<SwiftUICardProps> {
+  nonisolated override class var _jsName: String {
+    return "OtherSwiftUIState"
+  }
+
+  nonisolated override class var _jsClassType: (any AnyJavaScriptClass.Type)? {
+    return OtherSwiftUIState.self
+  }
+}
+
+private struct OtherStatefulView: AnyNativeSwiftUIView {
+  typealias Props = SwiftUICardProps
+  typealias StateType = OtherSwiftUIState
+
+  let props: SwiftUICardProps
+  @ObservedObject var state: OtherSwiftUIState
+  let children: ExpoSwiftUI.Children
+  weak var appContext: AppContext?
+
+  init(props: SwiftUICardProps, state: OtherSwiftUIState, children: ExpoSwiftUI.Children, appContext: AppContext?) {
+    self.props = props
+    self.state = state
+    self.children = children
+    self.appContext = appContext
+  }
+
+  var body: some View {
+    EmptyView()
+  }
+}
+
+@MainActor
+private final class PlainSwiftUIState: ViewState<SwiftUICardProps> {}
+
+private struct PlainStateView: AnyNativeSwiftUIView {
+  typealias Props = SwiftUICardProps
+  typealias StateType = PlainSwiftUIState
+
+  let props: SwiftUICardProps
+  @ObservedObject var state: PlainSwiftUIState
+  let children: ExpoSwiftUI.Children
+  weak var appContext: AppContext?
+
+  init(props: SwiftUICardProps, state: PlainSwiftUIState, children: ExpoSwiftUI.Children, appContext: AppContext?) {
+    self.props = props
+    self.state = state
+    self.children = children
+    self.appContext = appContext
+  }
+
+  var body: some View {
+    EmptyView()
+  }
+}
+
+@ExpoView<SwiftUICardProps>
+private final class UIKitMismatchCardView: ExpoNativeView {}
+
+@ExpoModule("SwiftUIStateCards", views: [StatefulCardView.self, OtherStatefulView.self, PlainStateView.self, SwiftUICardView.self])
+private final class SwiftUIStateCardsModule: Module {
+  @JS func readTitle(_ state: StatefulCardState) async -> String {
+    return await MainActor.run { state.props.title }
+  }
+
+  @JS func returnState(_ state: StatefulCardState) -> StatefulCardState {
+    return state
+  }
+}
+
+@Suite
+@JavaScriptActor
+struct SwiftUIViewStateTests {
+  let appContext: TestAppContext
+  private let statefulView: SwiftUINativeView<StatefulCardView>
+  private let otherView: SwiftUINativeView<OtherStatefulView>
+  private let statelessView: SwiftUINativeView<SwiftUICardView>
+  private let uikitView: UIKitMismatchCardView
+
+  var runtime: ExpoRuntime {
+    get throws {
+      try appContext.runtime
+    }
+  }
+
+  init() async throws {
+    let appContext = TestAppContext()
+    self.appContext = appContext
+    appContext.moduleRegistry.register(moduleType: SwiftUIStateCardsModule.self, name: nil)
+    (statefulView, otherView, statelessView, uikitView) = await MainActor.run {
+      let previous = AppContext.mountingAppContext
+      AppContext.mountingAppContext = appContext
+      defer {
+        AppContext.mountingAppContext = previous
+      }
+      let stateful = SwiftUINativeView<StatefulCardView>()
+      stateful.tag = 11
+      let other = SwiftUINativeView<OtherStatefulView>()
+      other.tag = 12
+      let stateless = SwiftUINativeView<SwiftUICardView>()
+      stateless.tag = 13
+      let uikit = UIKitMismatchCardView(frame: .zero)
+      uikit.tag = 14
+      return (stateful, other, stateless, uikit)
+    }
+    let runtime = try appContext.runtime
+    try await runtime.execute {
+      try runtime.eval(
+        """
+        expo.__createNativeViewComponent = (name, displayName, validAttributes, directEventTypes, members) => {
+          globalThis.members = members;
+          return function NativeView() {};
+        };
+        """
+      )
+    }
+  }
+
+  private func evalString(_ source: String) async throws -> String {
+    let runtime = try runtime
+    let result = try await runtime.evalAsync(source).ref()
+    return try await runtime.execute { try result.take().asString() }
+  }
+
+  @Test
+  func `creates state once with appContext, keeps props fresh, and runs didUpdateProps`() async {
+    await MainActor.run { [statefulView, appContext] in
+      let initialState = statefulView.model.state
+      #expect(initialState.appContext === appContext)
+      #expect(initialState.props.title == "Untitled")
+
+      let directView = StatefulCardView(
+        props: SwiftUICardProps(),
+        children: ExpoSwiftUI.Children(),
+        appContext: appContext
+      )
+      #expect(directView.state.appContext === appContext)
+
+      var first = SwiftUICardProps()
+      first.title = "First"
+      let decodedFirst = DecodedViewProps(props: first, changedProps: .title, previous: nil)
+      statefulView.update(decodedFirst)
+
+      var second = first
+      second.title = "Second"
+      let decodedSecond = DecodedViewProps(props: second, changedProps: .title, previous: decodedFirst)
+      statefulView.update(decodedSecond)
+
+      #expect(statefulView.model.state === initialState)
+      #expect(NativeChild(model: statefulView.model).state === initialState)
+      #expect(NativeChild(model: statefulView.model).content.state === initialState)
+      #expect(initialState.props.title == "Second")
+      #expect(initialState.updatedTitles == ["First", "Second"])
+      #expect(initialState.initialFlags == [true, false])
+    }
+  }
+
+  @Test
+  func `published state changes re-render SwiftUI without props changing`() async throws {
+    try await { @MainActor [statefulView] in
+      let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 200, height: 200))
+      window.rootViewController = UIHostingController(rootView: statefulView.body)
+      window.makeKeyAndVisible()
+      window.layoutIfNeeded()
+      try await Task.sleep(nanoseconds: 100_000_000)
+      window.layoutIfNeeded()
+      #expect(statefulView.model.state.renderedLabels.last == "blurred")
+      statefulView.model.state.isFocused = true
+      try await Task.sleep(nanoseconds: 100_000_000)
+      window.layoutIfNeeded()
+      #expect(statefulView.model.state.renderedLabels.last == "focused")
+    }()
+  }
+
+  @Test
+  func `resigns focusable state on removeFromSuperview and parent unmount`() async {
+    await MainActor.run { [statefulView] in
+      statefulView.model.state.isFocused = true
+      statefulView.removeFromSuperview()
+      #expect(statefulView.model.state.resignCount == 1)
+      #expect(!statefulView.model.state.isFocused)
+
+      let parent = SwiftUINativeView<SwiftUICardView>()
+      parent.mountChildComponentView(unsafeBitCast(statefulView, to: UIView.self), index: 0)
+      statefulView.model.state.isFocused = true
+      parent.removeFromSuperview()
+      #expect(statefulView.model.state.resignCount == 2)
+      #expect(!statefulView.model.state.isFocused)
+    }
+  }
+
+  @Test
+  func `decorates view members from state class chain without SharedObject events`() throws {
+    let runtime = try runtime
+    let summary = try runtime.execute {
+      try runtime.eval(
+        """
+        expo.modules.SwiftUIStateCards.StatefulCardView;
+        const statefulKeys = Object.keys(members).sort().join(',');
+        const hasRelease = 'release' in members;
+        const hasAddListener = 'addListener' in members;
+        const hostRef = Object.assign(Object.create(members), { __nativeTag: 11 });
+        const pingResult = hostRef.ping();
+        const labelResult = hostRef.label;
+        const shadowedResult = hostRef.shadowed();
+        const symbolResult = hostRef[Symbol.for('expo.test.baseSymbol')];
+        expo.modules.SwiftUIStateCards.PlainStateView;
+        const plainUndefined = members === undefined;
+        expo.modules.SwiftUIStateCards.SwiftUICardView;
+        const statelessUndefined = members === undefined;
+        [
+          statefulKeys,
+          hasRelease,
+          hasAddListener,
+          pingResult,
+          labelResult,
+          shadowedResult,
+          symbolResult,
+          plainUndefined,
+          statelessUndefined,
+        ].join('|')
+        """
+      ).asString()
+    }
+    #expect(
+      summary == "currentTitle,focus,label,ping,shadowed|false|false|derived|derived-label|derived-method|base-symbol|true|true"
+    )
+  }
+
+  @Test
+  func `calls inherited and subclass state methods through ref tag`() async throws {
+    await MainActor.run { [statefulView] in
+      var props = SwiftUICardProps()
+      props.title = "Hello"
+      statefulView.update(DecodedViewProps(props: props, changedProps: .title, previous: nil))
+    }
+    let result = try await evalString(
+      """
+      expo.modules.SwiftUIStateCards.StatefulCardView;
+      members.focus.call({ __nativeTag: 11 }).then(() => members.currentTitle.call({ __nativeTag: 11 }))
+      """
+    )
+    let isFocused = await MainActor.run { [statefulView] in statefulView.model.state.isFocused }
+    #expect(result == "Hello")
+    #expect(isFocused)
+  }
+
+  @Test
+  func `rejects calls on host instance after view unmounts`() async throws {
+    await MainActor.run { [statefulView] in statefulView.tag = 0 }
+    let message = try await evalString(
+      "expo.modules.SwiftUIStateCards.StatefulCardView, members.focus.call({ __nativeTag: 11 }).catch((e) => e.message)"
+    )
+    #expect(message.contains("Cannot find the native view 'BaseCardState' (tag 11) because it isn't mounted"))
+  }
+
+  @Test
+  func `reports type mismatch across SwiftUI and UIKit views in NativeViewRegistry`() async throws {
+    let wrongSwiftUI = try await evalString(
+      "expo.modules.SwiftUIStateCards.StatefulCardView, members.currentTitle.call({ __nativeTag: 12 }).catch((e) => e.message)"
+    )
+    #expect(wrongSwiftUI.contains("Expected the native view 'StatefulCardState', but got the ref of a 'OtherStatefulView' view (tag 12)"))
+
+    let uikitInSwiftUI = try await evalString(
+      "expo.modules.SwiftUIStateCards.StatefulCardView, members.currentTitle.call({ __nativeTag: 14 }).catch((e) => e.message)"
+    )
+    #expect(uikitInSwiftUI.contains("Expected the native view 'StatefulCardState', but got the ref of a 'UIKitMismatchCardView' view (tag 14)"))
+
+    let runtime = try runtime
+    let swiftUIInUIKit: String = try await runtime.execute {
+      let ref = try NativeViewReference<UIKitMismatchCardView>.decode(runtime.eval("({ __nativeTag: 11 })"), in: runtime)
+      do {
+        _ = try ref.withMountedView { ObjectIdentifier($0) }
+        return "unexpected"
+      } catch {
+        return (error as? Exception)?.reason ?? String(describing: error)
+      }
+    }
+    #expect(swiftUIInUIKit.contains("Expected the native view 'UIKitMismatchCardView', but got the ref of a 'StatefulCardView' view (tag 11)"))
+  }
+
+  @Test
+  func `reports errors for foreign objects and non-integer tags`() throws {
+    let runtime = try runtime
+    let results = try runtime.execute {
+      try runtime.eval(
+        """
+        expo.modules.SwiftUIStateCards.StatefulCardView;
+        const call = (target) => {
+          try {
+            return members.ping.call(target);
+          } catch (e) {
+            return e.message;
+          }
+        };
+        `${call({})}|${call({ __nativeTag: 7.5 })}|${call({ __nativeTag: NaN })}`
+        """
+      ).asString()
+    }
+    let parts = results.split(separator: "|")
+    #expect(parts.count == 3)
+    #expect(parts[0].contains("Unable to find the native shared object"))
+    #expect(parts[1].contains("but got a value that isn't the ref of a view"))
+    #expect(parts[2].contains("but got a value that isn't the ref of a view"))
+  }
+
+  @Test
+  func `module function decodes ViewState from host tag and returned SharedObject keeps working after unmount`() async throws {
+    await MainActor.run { [statefulView] in
+      var props = SwiftUICardProps()
+      props.title = "Shared"
+      statefulView.update(DecodedViewProps(props: props, changedProps: .title, previous: nil))
+    }
+    let title = try await evalString(
+      """
+      globalThis.returnedState = expo.modules.SwiftUIStateCards.returnState({ __nativeTag: 11 });
+      expo.modules.SwiftUIStateCards.readTitle({ __nativeTag: 11 })
+      """
+    )
+    #expect(title == "Shared")
+
+    await MainActor.run { [statefulView] in statefulView.tag = 0 }
+    let afterUnmount = try await evalString("globalThis.returnedState.currentTitle()")
+    #expect(afterUnmount == "Shared")
+  }
+
+  @Test
+  func `stateless SwiftUI view does not register in NativeViewRegistry`() {
+    #expect(appContext.nativeViewRegistry.mountedEntry(tag: 13) == nil)
+    withExtendedLifetime(statelessView) {}
+    withExtendedLifetime(otherView) {}
+    withExtendedLifetime(uikitView) {}
+  }
+
+  @Test
+  func `SharedObjectReference resolves on MainActor after mount and rejects if unmounted before call`() async throws {
+    let lateView: SwiftUINativeView<StatefulCardView> = await MainActor.run {
+      let previous = AppContext.mountingAppContext
+      AppContext.mountingAppContext = appContext
+      defer { AppContext.mountingAppContext = previous }
+      return SwiftUINativeView<StatefulCardView>()
+    }
+    let runtime = try runtime
+
+    // Decode reference BEFORE the view mounts on the main thread (as happens during useEffect/useLayoutEffect).
+    let preMountRef = try await runtime.execute {
+      try SharedObject.reference(
+        from: runtime.eval("({ __nativeTag: 21 })").asObject(),
+        in: runtime,
+        as: StatefulCardState.self
+      )
+    }
+
+    // Mount on the main thread, then invoke call(_:); lookup happens on MainActor so it finds the mounted state.
+    await MainActor.run {
+      lateView.tag = 21
+    }
+    let focusedAfterMount = try await preMountRef.call { state -> Bool in
+      state.isFocused = true
+      return state.isFocused
+    }
+    #expect(focusedAfterMount == true)
+    #expect(await MainActor.run { lateView.model.state.isFocused } == true)
+
+    // Decode reference while mounted, then unmount before call(_:) runs on MainActor; must reject with NotFound.
+    let preUnmountRef = try await runtime.execute {
+      try SharedObject.reference(
+        from: runtime.eval("({ __nativeTag: 21 })").asObject(),
+        in: runtime,
+        as: StatefulCardState.self
+      )
+    }
+    await MainActor.run {
+      lateView.tag = 0
+    }
+    let unmountError: String = await {
+      do {
+        try await preUnmountRef.call { _ in }
+        return "unexpected"
+      } catch {
+        return (error as? Exception)?.reason ?? String(describing: error)
+      }
+    }()
+    #expect(unmountError.contains("Cannot find the native view 'StatefulCardState' (tag 21) because it isn't mounted"))
+  }
+
+  @Test
+  func `non-ViewState SharedObject ignores __nativeTag while base SharedObject resolves mounted ViewState`() async throws {
+    let expectedState = await MainActor.run { statefulView.model.state }
+    let runtime = try runtime
+    let (nativeTagError, invalidTagError, refTagError, resolvedBaseIsState) = try await runtime.execute {
+      let hostTag = try runtime.eval("({ __nativeTag: 11 })").asObject()
+      let invalidTag = try runtime.eval("({ __nativeTag: 7.5 })").asObject()
+
+      let nativeErr: String
+      do {
+        _ = try SharedObject.native(from: hostTag, in: runtime, as: NonViewSharedObject.self)
+        nativeErr = "unexpected"
+      } catch {
+        nativeErr = (error as? Exception)?.code ?? String(describing: error)
+      }
+
+      let invalidErr: String
+      do {
+        _ = try SharedObject.native(from: invalidTag, in: runtime, as: NonViewSharedObject.self)
+        invalidErr = "unexpected"
+      } catch {
+        invalidErr = (error as? Exception)?.code ?? String(describing: error)
+      }
+
+      let refErr: String
+      do {
+        _ = try SharedObject.reference(from: hostTag, in: runtime, as: NonViewSharedObject.self)
+        refErr = "unexpected"
+      } catch {
+        refErr = (error as? Exception)?.code ?? String(describing: error)
+      }
+
+      let resolved = try SharedObject.native(from: hostTag, in: runtime, as: SharedObject.self)
+      return (nativeErr, invalidErr, refErr, resolved === expectedState)
+    }
+
+    #expect(nativeTagError == "ERR_NATIVE_SHARED_OBJECT_NOT_FOUND")
+    #expect(invalidTagError == "ERR_NATIVE_SHARED_OBJECT_NOT_FOUND")
+    #expect(refTagError == "ERR_NATIVE_SHARED_OBJECT_NOT_FOUND")
+    #expect(resolvedBaseIsState)
   }
 }
