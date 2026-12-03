@@ -41,6 +41,20 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
+it('opens an external Link replace outside the Expo Router root', () => {
+  const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
+
+  render(
+    <Link replace href="https://example.com/help">
+      Open help
+    </Link>
+  );
+  fireEvent.click(screen.getByRole('link', { name: 'Open help' }));
+
+  expect(openURL).toHaveBeenCalledTimes(1);
+  expect(openURL).toHaveBeenCalledWith('https://example.com/help');
+});
+
 it('renders an accessible anchor and handles ordinary clicks client-side', async () => {
   render(
     <ExpoRoot
