@@ -3,7 +3,7 @@
 import { act, cleanup, screen, waitFor } from '@testing-library/react-native';
 import { createElement } from 'react';
 
-import { router, useLocalSearchParams } from '../exports';
+import { router, useLocalSearchParams, useUnstableGlobalHref } from '../exports';
 import Stack from '../layouts/Stack';
 import { renderRouter } from '../testing-library';
 
@@ -91,6 +91,25 @@ it('sets and clears the browser fragment while preserving the address-bar query'
 
   await act(() => router.setParams({ '#': '' }));
   expect(screen.getByText('Fragment empty')).toBeVisible();
+  expect(window.location.search).toBe('?q=router');
+  expect(window.location.hash).toBe('');
+});
+
+it('omits the fragment from the active href when cleared with undefined', async () => {
+  await renderRouter({
+    _layout: () => <Stack screenOptions={{ headerShown: false }} />,
+    index: () => createElement('Text', null, 'Home'),
+    search: function Search() {
+      return createElement('Text', null, useUnstableGlobalHref());
+    },
+  });
+  jest.useRealTimers();
+
+  await act(() => router.push('/search?q=router#before'));
+  expect(screen.getByText('/search?q=router#before')).toBeVisible();
+
+  await act(() => router.setParams({ '#': undefined }));
+  expect(screen.getByText('/search?q=router')).toBeVisible();
   expect(window.location.search).toBe('?q=router');
   expect(window.location.hash).toBe('');
 });

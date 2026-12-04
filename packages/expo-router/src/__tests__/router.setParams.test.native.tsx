@@ -295,6 +295,20 @@ it('keeps numeric zero in a dynamic pathname', async () => {
   expect(screen.getByTestId('pathname')).toHaveTextContent('/users/0');
 });
 
+it('keeps NaN in a dynamic pathname', async () => {
+  await renderRouter({
+    _layout: () => <Stack />,
+    index: () => <Text>Home</Text>,
+    'users/[id]': function User() {
+      return <Text testID="pathname">{usePathname()}</Text>;
+    },
+  });
+  await act(() => router.push('/users/42'));
+
+  await act(() => router.setParams({ id: NaN }));
+  expect(screen.getByTestId('pathname')).toHaveTextContent('/users/NaN');
+});
+
 it('rewrites catch-all path segments from an array', async () => {
   await renderRouter({
     _layout: () => <Stack />,
