@@ -4,6 +4,7 @@ import { act, cleanup, screen, waitFor } from '@testing-library/react-native';
 import { createElement } from 'react';
 
 import { router } from '../exports';
+import Stack from '../layouts/Stack';
 import Tabs from '../layouts/Tabs';
 import { renderRouter } from '../testing-library';
 
@@ -104,4 +105,52 @@ it('moves to the earlier matching browser entry when tab history drops a repeate
     expect(screen.getByText('Tab B')).toBeVisible();
     expect(window.location.pathname).toBe('/b');
   });
+});
+
+it('keeps the previous browser visit when going back to an unvisited first tab', async () => {
+  window.history.replaceState(null, '', '/');
+  await renderRouter({
+    _layout: () => <Stack screenOptions={{ headerShown: false }} />,
+    index: () => createElement('Text', null, 'Home'),
+    library: () => createElement('Text', null, 'Library'),
+    'workspace/_layout': {
+      unstable_settings: { anchor: 'feed' },
+      default: () => (
+        <Tabs
+          backBehavior="initialRoute"
+          screenOptions={{ headerShown: false, tabBarButton: () => null }}>
+          <Tabs.Screen name="feed" />
+          <Tabs.Screen name="settings" />
+          <Tabs.Screen name="other" />
+        </Tabs>
+      ),
+    },
+    'workspace/feed': () => createElement('Text', null, 'Workspace feed'),
+    'workspace/settings': () => createElement('Text', null, 'Workspace settings'),
+    'workspace/other': () => createElement('Text', null, 'Other tab'),
+  });
+  jest.useRealTimers();
+
+  await act(() => router.push('/library'));
+  await act(() => router.push('/workspace/settings', { withAnchor: true }));
+  expect(window.location.pathname).toBe('/workspace/settings');
+  await act(() => router.navigate('/workspace/other'));
+  expect(window.location.pathname).toBe('/workspace/other');
+
+  await act(() => router.back());
+  await waitFor(
+    () => {
+      expect(window.location.pathname).toBe('/workspace/feed');
+      expect(screen.getByText('Workspace feed')).toBeVisible();
+    },
+    { timeout: 4000 }
+  );
+  await act(() => window.history.back());
+  await waitFor(
+    () => {
+      expect(window.location.pathname).toBe('/library');
+      expect(screen.getByText('Library')).toBeVisible();
+    },
+    { timeout: 4000 }
+  );
 });
