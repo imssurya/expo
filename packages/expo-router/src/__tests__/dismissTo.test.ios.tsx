@@ -1,13 +1,25 @@
 import { screen, act, fireEvent } from '@testing-library/react-native';
-import { useState } from 'react';
+import { type PropsWithChildren, useState } from 'react';
 import { Button, Text } from 'react-native';
 
 import { useLocalSearchParams } from '../hooks';
 import { router } from '../imperative-api';
+import Drawer from '../layouts/Drawer';
 import Stack from '../layouts/Stack';
 import Tabs from '../layouts/Tabs';
 import { renderRouter } from '../testing-library';
 import { useIsFocused } from '../useIsFocused';
+
+jest.mock('react-native-drawer-layout', () => {
+  const { View } = jest.requireActual<typeof import('react-native')>('react-native');
+  const actual = jest.requireActual<typeof import('react-native-drawer-layout')>(
+    'react-native-drawer-layout'
+  );
+  return {
+    ...actual,
+    Drawer: ({ children }: PropsWithChildren) => <View>{children}</View>,
+  };
+});
 
 it('returns to the same screen instance in a stack', async () => {
   await renderRouter({
@@ -341,6 +353,37 @@ it('dismisses directly from one tab stack to a previous screen in another tab', 
   await act(() => router.back());
   expect(screen.getByTestId('b-index')).toBeVisible();
   expect(router.canGoBack()).toBe(false);
+});
+
+it('dismisses to a previous screen in another drawer stack', async () => {
+  await renderRouter(
+    {
+      _layout: () => (
+        <Drawer>
+          <Drawer.Screen name="a" />
+          <Drawer.Screen name="b" />
+        </Drawer>
+      ),
+      'a/_layout': () => <Stack />,
+      'a/index': function A() {
+        const [marker, setMarker] = useState('a');
+        return <Button testID={marker} title="Mark A" onPress={() => setMarker('marked-a')} />;
+      },
+      'a/detail': () => <Text testID="a-detail" />,
+      b: () => <Text testID="b" />,
+    },
+    { initialUrl: '/a' }
+  );
+
+  await act(() => fireEvent.press(screen.getByTestId('a')));
+  await act(() => router.push('/a/detail'));
+  await act(() => router.navigate('/b'));
+  expect(screen.getByTestId('b')).toBeVisible();
+
+  await act(() => router.dismissTo('/a'));
+
+  expect(screen.getByTestId('marked-a')).toBeVisible();
+  expect(screen.queryByTestId('a-detail', { includeHiddenElements: true })).toBeNull();
 });
 
 it('keeps the current screen instance when dismissTo targets it repeatedly', async () => {
