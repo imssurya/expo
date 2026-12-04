@@ -939,7 +939,7 @@ it('keeps earlier visits when prefetch is called with dangerouslySingular', asyn
   expect(screen.getByText('Home')).toBeVisible();
 });
 
-it('prepares the parent for a bare parent href without going Back', async () => {
+it('ignores a bare parent href during prefetch', async () => {
   await renderRouter({
     _layout: () => <Stack />,
     index: () => <Text>Home</Text>,
@@ -949,16 +949,14 @@ it('prepares the parent for a bare parent href without going Back', async () => 
 
   await act(() => router.push('/catalog/items/current'));
   await act(() => router.prefetch('..'));
-
   expect(screen.getByText('Current')).toBeVisible();
-  expect(screen.getByText('Catalog', { includeHiddenElements: true })).not.toBeVisible();
-  await act(() => router.push('/catalog'));
-  expect(screen.getByText('Catalog')).toBeVisible();
+  expect(screen.queryByText('Catalog', { includeHiddenElements: true })).toBeNull();
   await act(() => router.back());
-  expect(screen.getByText('Current')).toBeVisible();
+  expect(screen.getByText('Home')).toBeVisible();
+  expect(router.canGoBack()).toBe(false);
 });
 
-it('prepares the parent for a parent href with a trailing slash without going Back', async () => {
+it('ignores a bare parent href with a trailing slash during prefetch', async () => {
   await renderRouter({
     _layout: () => <Stack />,
     index: () => <Text>Home</Text>,
@@ -968,9 +966,11 @@ it('prepares the parent for a parent href with a trailing slash without going Ba
 
   await act(() => router.push('/catalog/items/current'));
   await act(() => router.prefetch('../'));
-
   expect(screen.getByText('Current')).toBeVisible();
-  expect(screen.getByText('Catalog', { includeHiddenElements: true })).not.toBeVisible();
+  expect(screen.queryByText('Catalog', { includeHiddenElements: true })).toBeNull();
+  await act(() => router.back());
+  expect(screen.getByText('Home')).toBeVisible();
+  expect(router.canGoBack()).toBe(false);
 });
 
 it('prefetching an external href leaves the app in the foreground', async () => {

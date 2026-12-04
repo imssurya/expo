@@ -1171,10 +1171,14 @@ it('prefetch waits for a press before opening an external URL', async () => {
 });
 
 it('prefetch waits for a press before going back for a parent href', async () => {
+  let homeMounts = 0;
   await renderRouter({
     _layout: () => <Stack />,
     index: function Home() {
       const [status, setStatus] = useState('Home');
+      useEffect(() => {
+        homeMounts++;
+      }, []);
       return (
         <>
           <Text>{status}</Text>
@@ -1200,6 +1204,7 @@ it('prefetch waits for a press before going back for a parent href', async () =>
   await act(() => router.push('/offer'));
   expect(screen.getByText('Offer')).toBeVisible();
   expect(screen.getByRole('link', { name: 'Return' })).toBeVisible();
+  expect(homeMounts).toBe(1);
 
   await fireEvent.press(screen.getByRole('link', { name: 'Return' }));
   expect(screen.getByText('Marked home')).toBeVisible();
