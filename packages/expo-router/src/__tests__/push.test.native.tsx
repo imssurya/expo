@@ -1427,6 +1427,29 @@ it('retains an escaped slash inside a relative base parameter', async () => {
   expect(screen.getByText('Overview for a/b')).toBeVisible();
 });
 
+it('keeps a numeric zero parameter in the base of a relative href', async () => {
+  await renderRouter(
+    {
+      _layout: () => <Stack />,
+      'users/[id]/overview': function Overview() {
+        const { id } = useLocalSearchParams();
+        return <Text>Overview for {id}</Text>;
+      },
+      'users/[id]/settings': function Settings() {
+        const { id } = useLocalSearchParams();
+        return <Text>Settings for {id}</Text>;
+      },
+      '+not-found': () => <Text>Missing route</Text>,
+    },
+    { initialUrl: '/users/42/overview' }
+  );
+
+  await act(() => router.setParams({ id: 0 }));
+  expect(screen.getByText('Overview for 0')).toBeVisible();
+  await act(() => router.push('./settings'));
+  expect(screen.getByText('Settings for 0')).toBeVisible();
+});
+
 it('keeps the fragment on a relative push with query data', async () => {
   await renderRouter(
     {
